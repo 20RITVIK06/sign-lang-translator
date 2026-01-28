@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>WebSocket Test</title>
+</head>
+<body>
+    <h1>Sign Language WebSocket Test</h1>
+    <video id="video" width="640" height="480" autoplay></video>
+    <canvas id="canvas" width="640" height="480" style="display:none;"></canvas>
+    <div id="status">Connecting...</div>
+    <div id="predictions"></div>
+
+    <script>
+        const video = document.getElementById('video');
+        const canvas = document.getElementById('canvas');
+        const ctx = canvas.getContext('2d');
+        const status = document.getElementById('status');
+        const predictions = document.getElementById('predictions');
+
+        let ws = null;
+
+        // Start camera
+        navigator.mediaDevices.getUserMedia({ video: true })
+            .then(stream => {
+                video.srcObject = stream;
+                status.textContent = 'Camera started, connecting WebSocket...';
+                connectWebSocket();
+            })
+            .catch(err => {
+                status.textContent = 'Camera error: ' + err.message;
+            });
+
+        function connectWebSocket() {
+            ws = new WebSocket('ws://localhost:8000/ws/stream');
+            
+            ws.onopen = () => {
+                status.textContent = 'WebSocket connected, sending frames...';
+                startSendingFrames();
+            };
+            
+            ws.onmessage = (event) => {
+                const message = JSON.parse(event.data);
+                console.log('Received:', message);
+                
+                if (message.type === 'prediction') {
+                    predictions.innerHTML = `
+                        <h3>Prediction: ${message.data.sign}</h3>
+                        <p>Confidence: ${(message.data.confidence * 100).toFixed(1)}%</p>
+                        <p>Frame ID: ${message.frame_id}</p>
+                    `;
+                } else if (message.type === 'landmarks') {
+                    predictions.innerHTML = `
+                        <h3>Landmarks Detected</h3>
+                        <p>Left Hand: ${message.data.has_left_hand}</p>
+                        <p>Right Hand: ${message.data.has_right_hand}</p>
+                        <p>Pose: ${message.data.has_pose}</p>
+                    `;
+                }
+            };
+            
+            ws.onerror = (error) => {
+                status.textContent = 'WebSocket error: ' + error;
+            };
+            
+            ws.onclose = () => {
+                status.textContent = 'WebSocket closed';
+            };
+        }
+
+        function startSendingFrames() {
+            setInterval(() => {
+                if (ws && ws.readyState === WebSocket.OPEN) {
+                    // Draw video frame to canvas
+                    ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+                    
+                    // Convert to base64
+                    canvas.toBlob((blob) => {
+                        const reader = new FileReader();
+                        reader.onload = () => {
+                            const base64 = reader.result.split(',')[1];
+                            
+                            // Send frame
+                            ws.send(JSON.stringify({
+                                type: 'frame',
+                                data: base64,
+                                timestamp: Date.now()
+                            }));
+                        };
+                        reader.readAsDataURL(blob);
+                    }, 'image/jpeg', 0.8);
+                }
+            }, 100); // 10 FPS
+        }
+    </script>
+</body>
+</html>
